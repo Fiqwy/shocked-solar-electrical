@@ -1259,7 +1259,39 @@
     return style;
   }
 
+  /* ---------- Lead delivery (shared by the quote and call-back forms) ---------- */
+  // POSTs one request to the agency's lead intake, which emails the owner. Resolves
+  // true ONLY when the answer says that email went: success AND owner_emailed.
+  // ⚠️ res.ok IS NOT ENOUGH. A 201 with owner_emailed false means the request was
+  // stored but nobody has told the owner, so the visitor must not see "Got it.".
+  // Rate limits, errors, timeouts, no connection and unreadable answers are all false.
+  const LEAD_TIMEOUT = 15000; // the intake can take about 11 seconds to email
+  async function sendLead(lead) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), LEAD_TIMEOUT);
+    try {
+      const res = await fetch(C.brand.leadEndpoint, {
+        method: 'POST',
+        // text/plain keeps this a simple request, so the browser sends no preflight.
+        headers: { 'Content-Type': 'text/plain' },
+        credentials: 'omit',
+        keepalive: true, // still goes if the visitor leaves the page
+        // contact_ref2 is the intake's own honeypot: it must be there, and empty.
+        body: JSON.stringify({ slug: C.brand.leadSlug, ...lead, contact_ref2: '' }),
+        signal: ctrl.signal,
+      });
+      if (!res.ok) return false;
+      const out = await res.json(); // the timer covers the body too
+      return !!out && out.success === true && out.owner_emailed === true;
+    } catch (_) {
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /* ---------- Quote form ---------- */
+  const MAILTO_LIMIT = 1800; // characters in the whole encoded mailto: address
   function initQuoteForm() {
     const form = byRole('quote-form');
     if (!form) return;
@@ -1322,50 +1354,51 @@
       submit.classList.add('is-loading');
       submit.disabled = true;
 
+      // The intake has no field for "How did you hear about us?", so the answer goes
+      // as the last line of the message. The mailto: body uses the same message.
+      const referral = form.referral.value;
+      const heardLine = referral && `Heard about us: ${referral}`;
+      const typed = form.message.value.trim();
       const data = {
         name: form.name.value.trim(),
         phone: form.phone.value.trim(),
         email: form.email.value.trim(),
         suburb: form.suburb.value.trim(),
         interests: Array.from(selectedInterests),
-        message: form.message.value.trim(),
+        message: [typed, heardLine].filter(Boolean).join('\n\n'),
       };
 
       // === FORM DELIVERY ===
-      // Web3Forms primary (https://web3forms.com). If WEB3FORMS_KEY is the
-      // placeholder OR the fetch fails, fall back to a mailto: so the lead
-      // STILL reaches the team, with phone number prominent in the success
-      // copy. No silent lead loss.
-      const WEB3FORMS_KEY = '585fcb70-7a92-4b9f-9d3b-0b964289090c';
+      // sendLead() posts to the lead intake, which emails the owner. If the owner
+      // was not emailed for any reason, fall back to a mailto: so the lead STILL
+      // reaches the team, with phone number prominent in the card. No silent
+      // lead loss.
       const FALLBACK_EMAIL = 'shockedsolarelectrical@gmail.com';
 
       const interestsList = data.interests.length ? data.interests.join(', ') : 'Not specified';
-      const mailtoBody =
+      const mailtoFor = (notes, tail) => `mailto:${FALLBACK_EMAIL}?subject=${encodeURIComponent('Quote request — ' + data.name)}&body=` + encodeURIComponent(
         `Name: ${data.name}\n` +
         `Phone: ${data.phone}\n` +
         `Email: ${data.email}\n` +
         `Suburb: ${data.suburb || 'Not given'}\n` +
         `After: ${interestsList}\n\n` +
-        `Notes:\n${data.message || '(none)'}\n\n` +
-        `— Sent from shockedsolar website`;
+        `Notes:\n${[notes, heardLine].filter(Boolean).join('\n\n') || '(none)'}\n\n` +
+        `— Sent from shockedsolar website${tail}`);
+      // Some mail apps cut or refuse a very long mailto: address, so shorten a long
+      // message there and say so. The intake always gets the whole message.
+      function buildMailto() {
+        const full = mailtoFor(typed, '');
+        if (full.length <= MAILTO_LIMIT) return full;
+        const chars = Array.from(typed); // whole characters, so an emoji is never split
+        let short;
+        do {
+          chars.length = Math.max(0, chars.length - 20);
+          short = mailtoFor(chars.join('').trimEnd() + '…', '\n\nYour message was too long to fit here. Please add the rest, or ring 0490 482 632.');
+        } while (short.length > MAILTO_LIMIT && chars.length);
+        return short;
+      }
 
-      let delivered = false;
-      try {
-        if (WEB3FORMS_KEY && !WEB3FORMS_KEY.startsWith('REPLACE_')) {
-          const fd = new FormData();
-          fd.append('access_key', WEB3FORMS_KEY);
-          fd.append('subject', `New quote request — ${data.name} (${data.suburb || 'no suburb'})`);
-          fd.append('from_name', 'Shocked Solar Website');
-          fd.append('replyto', data.email);
-          Object.entries(data).forEach(([k, v]) => fd.append(k, Array.isArray(v) ? v.join(', ') : v));
-          const res = await fetch('https://api.web3forms.com/submit', { method: 'POST', body: fd });
-          // ⚠️ res.ok IS NOT ENOUGH. Web3Forms answers 200 with {"success": false}
-          // when the key is wrong, the quota is spent or the message is judged spam.
-          // Trusting the status alone showed "Got it." over a lead that was refused.
-          const out = await res.json().catch(() => null);
-          delivered = res.ok && !!(out && out.success === true);
-        }
-      } catch (_) { delivered = false; }
+      const delivered = await sendLead({ kind: 'quote', ...data });
 
       // Build the success/fallback card. ALWAYS show a working contact path.
       const successBody = byRole('quote-success-body');
@@ -1382,16 +1415,23 @@
         // did not go.
         if (successHead) successHead.textContent = 'Almost there.';
         if (successTick) successTick.hidden = true;
-        // Form not yet wired (or send failed). Surface phone + a mailto deeplink.
-        const mailto = `mailto:${FALLBACK_EMAIL}?subject=${encodeURIComponent('Quote request — ' + data.name)}&body=${encodeURIComponent(mailtoBody)}`;
+        // The owner was not emailed. Surface phone + a mailto deeplink.
+        const mailto = buildMailto();
         if (successBody) {
           successBody.innerHTML =
             `We could not send that automatically. Tap below to email it through, or ring the team on <a href="tel:0490482632">0490 482 632</a>.<br><br>` +
             `<a class="btn btn-primary" href="${mailto}">Open in email</a>`;
         }
       }
+      // The answer can take 15 seconds. If the visitor is still here, focus the
+      // result's heading, which reads the card out. If they have moved on (say, to the
+      // call-back form), leave them there and let the live region announce it instead.
+      const active = document.activeElement;
+      const stillHere = !active || active === document.body || form.contains(active);
+      if (stillHere) byRole('quote-status')?.setAttribute('aria-live', 'off');
       form.hidden = true;
       success.hidden = false;
+      if (stillHere) successHead?.focus();
       if (window.gsap && !reduced) window.gsap.from(success, { y: 16, opacity: 0, duration: 0.5, ease: 'expo.out' });
       submit.classList.remove('is-loading');
       submit.disabled = false;
@@ -1449,7 +1489,7 @@
     let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(moveIndicator, 120); });
   }
 
-  /* ---------- Callback mini-form (reuses Web3Forms-or-mailto delivery) ---------- */
+  /* ---------- Callback mini-form (same sendLead-or-mailto delivery) ---------- */
   function initCallbackForm() {
     const form = byRole('callback-form');
     if (!form) return;
@@ -1466,23 +1506,17 @@
         show('err', 'Pop in your name and a real number and we will call you back.');
         return;
       }
+      result.hidden = true; // clear any earlier message while this one sends
+      btn.classList.add('is-loading');
       btn.disabled = true;
-      const WEB3FORMS_KEY = '585fcb70-7a92-4b9f-9d3b-0b964289090c';
       const FALLBACK_EMAIL = 'shockedsolarelectrical@gmail.com';
-      let delivered = false;
-      try {
-        if (WEB3FORMS_KEY && !WEB3FORMS_KEY.startsWith('REPLACE_')) {
-          const fd = new FormData();
-          fd.append('access_key', WEB3FORMS_KEY);
-          fd.append('subject', `Callback request — ${name}`);
-          fd.append('from_name', 'Shocked Solar Website');
-          fd.append('name', name); fd.append('phone', phone); fd.append('service', service);
-          const res = await fetch('https://api.web3forms.com/submit', { method: 'POST', body: fd });
-          // Same as the quote form: a 200 can still carry {"success": false}.
-          const out = await res.json().catch(() => null);
-          delivered = res.ok && !!(out && out.success === true);
-        }
-      } catch (_) { delivered = false; }
+      const delivered = await sendLead({
+        kind: 'callback',
+        name,
+        phone,
+        interests: form.service.value ? [form.service.value] : [],
+      });
+      btn.classList.remove('is-loading');
       if (delivered) {
         show('ok', C.callback.success);
         form.querySelectorAll('input, select, button').forEach(el => el.disabled = true);

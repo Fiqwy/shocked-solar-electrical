@@ -45,6 +45,16 @@ Confident, practical, technical, Aussie casual. Signature: "Why not go solar?", 
 - **Change the style:** edit the last word of `MAP_STYLE` in `script.js` (dark, positron, bright, liberty, fiord). Colours come from `brandMapStyle()` in the same file, which is tuned for `dark` and only checked there: it leaves shaded relief and 3D buildings (liberty) alone, so look at the result before shipping another style; remove the `transformStyle` line to see a style's own colours. The backup's tint is `.shocked-tiles` in `styles.css`.
 - **Phones:** one finger scrolls the page, two fingers move or zoom the map.
 
+## Quote and call-back requests (changed 29 Dec 2026)
+- **Why:** both forms used an outside form service whose key belonged to the wrong inbox, so the owner never got a request. That service is gone from the code.
+- **Now:** both forms use `sendLead()` in `script.js`, which posts to the agency's lead intake. The address and this site's id are `leadEndpoint` and `leadSlug`, beside the contact details in `content.js`.
+- **⚠️ Check before publishing or changing the forms:** on the live intake, the id must exist AND have direct mode switched on. Direct mode is off by default. If the id is missing, every request is refused and every visitor sees the fallback. If direct mode is off, it is worse: the intake ignores the suburb, interests and message, but can still answer `owner_emailed: true`, so the visitor sees "Got it." while the owner gets only a name and a contact number.
+- **What the owner receives (direct mode on):** one email per request, sent by the intake. A quote carries name, phone, email, suburb, what they are after and their message. If they said how they heard about the business, that is the last line of the message ("Heard about us: Google"), because the intake has no field for it. The intake cuts messages at 4,000 characters, so the form stops at 3,900 to leave room for that line. A call-back carries name, phone and the "What about?" choice. If the visitor gave an email address, replying goes to them.
+- **When the visitor sees "Got it.":** only when the intake answers `success: true` and `owner_emailed: true`.
+- **When it cannot be delivered** (owner not emailed, rate limited, error, no connection, or no answer in 15 seconds): the quote form shows "Almost there." with no tick, the phone number and an "Open in email" button. The call-back form shows "Nearly there." with the same two ways through. Both emails are addressed to the business with the details filled in; a long quote message is shortened there, with a last line saying so, because some mail apps refuse very long links.
+- **`photo-hero.html`** (untracked, not published) shares `script.js` but lacks the new form markup in `index.html`. Bring it into line before it is ever published.
+- **⚠️ Testing: the owner must never receive a test.** Never submit a form on the live site, and never call the real intake from a test, a script or `curl`. Test on a local server in a browser that intercepts requests to `leadEndpoint` and answers them itself, and blocks every other outside form or email address.
+
 ## Next action when session resumes (after Playwright headed restart)
 1. Test Playwright is headed: navigate to `about:blank` and confirm window pops
 2. Headed Playwright IG scrape → `assets/_source.json` + downloaded HD images

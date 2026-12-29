@@ -1137,8 +1137,11 @@ body {
 .consent { font-size: 0.75rem; color: var(--cream-subtle); line-height: 1.55; margin: 0; }
 .quote-submit { align-self: flex-start; }
 .quote-submit-spinner { display: none; width: 16px; height: 16px; border: 2px solid rgba(10, 10, 8, 0.3); border-top-color: var(--bg); border-radius: 50%; animation: spin 800ms linear infinite; }
-.quote-submit.is-loading .quote-submit-label, .quote-submit.is-loading .btn-arrow { display: none; }
-.quote-submit.is-loading .quote-submit-spinner { display: block; }
+/* .callback-submit is the call-back button: same label, spinner and loading state */
+.quote-submit.is-loading .quote-submit-label, .quote-submit.is-loading .btn-arrow,
+.callback-submit.is-loading .quote-submit-label { display: none; }
+.quote-submit.is-loading .quote-submit-spinner,
+.callback-submit.is-loading .quote-submit-spinner { display: block; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .quote-success { text-align: center; padding: 36px 8px; animation: fadeUp 400ms var(--ease-out) both; }
 .quote-success-tick { width: 64px; height: 64px; border-radius: 50%; background: rgba(107, 207, 127, 0.15); color: var(--success); display: grid; place-items: center; margin: 0 auto 20px; }

@@ -10,6 +10,10 @@ window.CONTENT = {
     phone_display: '0490 482 632',
     phone_tel: '0490482632',
     email: 'shockedsolarelectrical@gmail.com',
+    // Where the quote and call-back forms post, and this site's id there. The intake
+    // emails each request to the owner. Never send it a test: see HANDOFF.md.
+    leadEndpoint: 'https://donny.appliedintelligence.biz/api/webhook/site-lead',
+    leadSlug: 'shocked-solar-electrical',
     instagram: 'https://www.instagram.com/shockedsolarandelectrical/',
     instagram_handle: '@shockedsolarandelectrical',
     base: { lat: -27.6739, lng: 152.9947, label: 'Boronia Heights' },

@@ -135,7 +135,8 @@
     {
       "priority": 1,
       "where": "/Users/nicholasmatthews/claude code projects/shocked-solar-electrical/script.js lines 950-985 (initQuoteForm submit handler)",
-      "what": "Wire a real Web3Forms endpoint. The submit is currently `await new Promise(r => setTimeout(r, 700))` with the real fetch commented out \u2014 every lead is silently discarded while the user sees 'the team will be in touch'. Set FORM_ENDPOINT='https://api.web3forms.com/submit', POST FormData with access_key, name, phone, email, suburb, interests, message, _subject, _replyto. CRITICAL: the catch block must NOT show the success card on failure \u2014 show a 'Call 0490 482 632 or email shockedsolarelectrical@gmail.com' fallback instead. Same pattern Nicholas already burned on for TipBro.",
+      "status": "Done. Both forms post through sendLead() in script.js. See 'Quote and call-back requests' in HANDOFF.md.",
+      "what": "Wire a real form endpoint. At the time of this audit every lead was silently discarded while the user saw 'the team will be in touch'. The success card must never show on a failure: show the phone number and email instead.",
       "why": "Single highest-impact bug. A lying form silently loses every lead the site captures and exposes Shocked to Australian Consumer Law issues if a customer relied on the 'we will be in touch' message. This alone makes the site D-grade.",
       "effort": "1-2 hours"
     },
