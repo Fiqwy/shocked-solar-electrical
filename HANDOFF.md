@@ -37,6 +37,14 @@ Confident, practical, technical, Aussie casual. Signature: "Why not go solar?", 
 - **Stack:** Vanilla HTML/CSS/JS + Lenis + GSAP + ScrollTrigger + Leaflet (suburb map)
 - **Photo fallback (if <10 usable IG photos):** Switch-On pattern — SVG icons, suburb pages, map, type-led sections. No AI placeholders.
 
+## Service area map (changed 29 Dec 2026)
+- **Why:** CARTO's tiles started asking for an API key, so the live map showed "API KEY REQUIRED".
+- **Now:** OpenFreeMap vector map (free, no key, no account), drawn by MapLibre GL JS 6.23.1 inside the same Leaflet map through `@maplibre/maplibre-gl-leaflet` 0.1.4. All files are in `vendor/maplibre/`, taken unmodified from npm. Keep `maplibre-gl.mjs` and `maplibre-gl-worker.mjs` side by side and on the same version.
+- **Loading:** MapLibre, the map style and the tiles wait until the map is within 600px of the screen. Leaflet itself (`leaflet.css`, `leaflet.js`) still loads with the page, as it always has.
+- **Backup:** if the vector map can't start (no WebGL 2, MapLibre or the style fails to load, or nothing has drawn after 6 seconds), `addBaseMap()` in `script.js` swaps to OpenStreetMap's own tiles. Never both. One failed tile does not trigger it. The browser console says why whenever the backup is used. Their rules need the Referer header, so don't add a `no-referrer` policy, and keep the credits visible.
+- **Change the style:** edit the last word of `MAP_STYLE` in `script.js` (dark, positron, bright, liberty, fiord). Colours come from `brandMapStyle()` in the same file, which is tuned for `dark` and only checked there: it leaves shaded relief and 3D buildings (liberty) alone, so look at the result before shipping another style; remove the `transformStyle` line to see a style's own colours. The backup's tint is `.shocked-tiles` in `styles.css`.
+- **Phones:** one finger scrolls the page, two fingers move or zoom the map.
+
 ## Next action when session resumes (after Playwright headed restart)
 1. Test Playwright is headed: navigate to `about:blank` and confirm window pops
 2. Headed Playwright IG scrape → `assets/_source.json` + downloaded HD images

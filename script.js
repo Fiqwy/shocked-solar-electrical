@@ -964,6 +964,14 @@
 
 
   /* ---------- Leaflet map ---------- */
+  // Base map: OpenFreeMap vector tiles drawn by MapLibre inside Leaflet. No key, no account.
+  // Other styles exist (positron, bright, liberty, fiord) but brandMapStyle is tuned for dark.
+  const MAP_STYLE = 'https://tiles.openfreemap.org/styles/dark';
+  const MAP_CREDIT = '<a href="https://openfreemap.org">OpenFreeMap</a> <a href="https://www.openmaptiles.org/">&copy; OpenMapTiles</a> Data from <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
+  const BACKUP_TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+  const BACKUP_CREDIT = '<a href="https://www.openstreetmap.org/copyright">&copy; OpenStreetMap contributors</a>';
+  const MAP_TIMEOUT = 6000;
+
   function initLeafletMap() {
     const el = $('#leaflet-map');
     if (!el) return;
@@ -973,7 +981,7 @@
         lazy.disconnect();
         mountMap();
       });
-    }, { rootMargin: '200px' });
+    }, { rootMargin: '600px' });
     lazy.observe(el);
 
     function mountMap() {
@@ -988,16 +996,19 @@
         zoom: 10,
         minZoom: 8,
         scrollWheelZoom: false,
+        dragging: hasHover, // on touch, one finger scrolls the page and two fingers move the map
         attributionControl: true,
         zoomControl: true,
       });
-      // Single high-detail dark tile layer (CARTO dark_all) — shows street network
-      // and suburb labels at default opacity. Looks like a proper map, not a wireframe.
-      L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-        attribution: '&copy; OpenStreetMap &copy; CARTO',
-        maxZoom: 19, subdomains: 'abcd',
-        className: 'shocked-tiles',
-      }).addTo(map);
+      // The credit line names the map's makers only (their licences require that). The "Leaflet"
+      // prefix is the library's own default label, not a requirement, so it is off.
+      map.attributionControl.setPrefix(false);
+      addBaseMap(map);
+
+      // Keep two-finger moves for the map; otherwise the browser scrolls the page with them
+      ['touchstart', 'touchmove'].forEach(type => el.addEventListener(type, (e) => {
+        if (e.touches.length > 1 && e.cancelable) e.preventDefault();
+      }, { passive: false }));
 
       // Base marker — lightning bolt pin at Boronia Heights HQ
       const basePin = L.divIcon({
@@ -1010,19 +1021,20 @@
         </div>`,
         iconSize: [44, 56], iconAnchor: [22, 56],
       });
-      L.marker([base.lat, base.lng], { icon: basePin, alt: 'Shocked Solar HQ — Boronia Heights', riseOnHover: true })
+      const baseMarker = L.marker([base.lat, base.lng], { icon: basePin, alt: 'Shocked Solar HQ — Boronia Heights', riseOnHover: true })
         .addTo(map)
         .bindTooltip('<strong>Shocked HQ</strong><br>Boronia Heights', { permanent: false, direction: 'top', offset: [0, -54], className: 'shocked-tt' })
         .bindPopup('<strong>Shocked Solar & Electrical HQ</strong><br>Boronia Heights · 0490 482 632');
+      baseMarker.getElement().setAttribute('aria-label', 'Shocked Solar HQ — Boronia Heights');
 
       // Cluster markers with PERMANENT name labels — proper area pins
       const clusters = [
         { name: 'Moreton Bay & Redcliffe', lat: -27.230, lng: 153.090 },
         { name: 'Brisbane south',          lat: -27.555, lng: 153.060 },
         { name: 'Logan',                   lat: -27.660, lng: 153.090 },
-        { name: 'Ipswich',                 lat: -27.620, lng: 152.760 },
+        { name: 'Ipswich',                 lat: -27.620, lng: 152.760, side: 'left' }, // keeps the label off the base pin
         { name: 'Scenic Rim',              lat: -27.960, lng: 152.990 },
-        { name: 'Gold Coast & Tweed',      lat: -28.080, lng: 153.430 },
+        { name: 'Gold Coast & Tweed',      lat: -28.080, lng: 153.430, side: isMobile ? 'left' : 'right' },
       ];
       clusters.forEach(c => {
         const pin = L.divIcon({
@@ -1033,9 +1045,9 @@
           </div>`,
           iconSize: [22, 30], iconAnchor: [11, 30],
         });
-        L.marker([c.lat, c.lng], { icon: pin, alt: c.name })
+        L.marker([c.lat, c.lng], { icon: pin, alt: c.name, keyboard: false })
           .addTo(map)
-          .bindTooltip(c.name, { permanent: true, direction: 'right', offset: [10, -14], className: 'shocked-tt shocked-tt--perm' });
+          .bindTooltip(c.name, { permanent: true, direction: c.side || 'right', offset: [c.side === 'left' ? -10 : 10, -14], className: 'shocked-tt shocked-tt--perm' });
       });
 
       // Service area polygon — traced through actual outer suburb perimeter
@@ -1065,14 +1077,20 @@
 
       // Sit the map to fit the polygon + base + clusters
       const allBounds = L.latLngBounds([[base.lat, base.lng], ...clusters.map(c => [c.lat, c.lng]), ...serviceArea]);
-      map.fitBounds(allBounds, { padding: [32, 32], maxZoom: 11 });
+      // Extra room on the right on phones, so the longest label isn't cut off
+      map.fitBounds(allBounds, { paddingTopLeft: [32, 32], paddingBottomRight: [isMobile ? 80 : 32, 32], maxZoom: 11 });
 
-      // Tap to enable zoom on mobile
+      // Say how to move the map on touch; a click turns on wheel zoom
       const wrap = el.closest('.area-map-wrap');
       let hintTimer;
-      if (isMobile && wrap) {
-        wrap.classList.add('show-hint');
-        hintTimer = setTimeout(() => wrap.classList.remove('show-hint'), 4500);
+      if (!hasHover && wrap) {
+        const seen = new IntersectionObserver((entries) => {
+          if (!entries.some(e => e.isIntersecting)) return;
+          seen.disconnect();
+          wrap.classList.add('show-hint');
+          hintTimer = setTimeout(() => wrap.classList.remove('show-hint'), 4500);
+        }, { threshold: 0.5 });
+        seen.observe(el);
       }
       map.on('click', () => {
         map.scrollWheelZoom.enable();
@@ -1080,6 +1098,122 @@
         clearTimeout(hintTimer);
       });
     }
+  }
+
+  // Vector map first. If it can't start, swap to OpenStreetMap's own tiles. Never both.
+  function addBaseMap(map) {
+    const L = window.L;
+    let vector = null;
+    let settled = false;
+    let styleReady = false;
+    let lastError = '';
+    const timer = setTimeout(() => {
+      if (hasDrawn()) showVector();
+      else useBackup(`nothing drawn after ${MAP_TIMEOUT / 1000}s${lastError && `, last error: ${lastError}`}`);
+    }, MAP_TIMEOUT);
+
+    if (!document.createElement('canvas').getContext('webgl2')) return useBackup('no WebGL 2');
+
+    loadMapLibre().then(() => {
+      if (settled) return;
+      vector = L.maplibreGL({
+        style: MAP_STYLE,
+        transformStyle: (previous, next) => brandMapStyle(next),
+        attributionControl: { customAttribution: MAP_CREDIT },
+      });
+      vector.addTo(map);
+      const gl = vector.getMaplibreMap();
+      gl.on('style.load', () => { styleReady = true; });
+      gl.on('error', (e) => {
+        const reason = (e.error && e.error.message) || 'unknown error';
+        if (!styleReady) return useBackup(`style failed: ${reason}`);
+        // One lost tile is not worth losing the map over. Say so once, not per tile.
+        if (!lastError) console.warn(`Map: some map data failed to load (${reason})`);
+        lastError = reason;
+      });
+      gl.on('load', () => {
+        // 'load' also fires when every tile failed, so check something was drawn
+        if (hasDrawn()) showVector();
+        else useBackup(`no map data${lastError && `, last error: ${lastError}`}`);
+      });
+    }).catch(err => useBackup(`MapLibre failed to start: ${(err && err.message) || 'file did not load'}`));
+
+    function hasDrawn() {
+      return styleReady && vector.getMaplibreMap().queryRenderedFeatures().length > 0;
+    }
+
+    function showVector() {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      vector.getContainer().classList.add('is-ready');
+    }
+
+    function useBackup(reason) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      console.warn(`Map: using the OpenStreetMap backup (${reason})`);
+      if (vector) {
+        // If MapLibre threw while starting there is no GL map, and the plug-in's own clean-up needs one
+        if (!vector.getMaplibreMap()) vector._glMap = { remove() {} };
+        map.removeLayer(vector);
+      }
+      L.tileLayer(BACKUP_TILES, { attribution: BACKUP_CREDIT, maxZoom: 19, className: 'shocked-tiles' }).addTo(map);
+    }
+  }
+
+  // MapLibre 6 is an ES module; the Leaflet plug-in is a plain script that reads window.maplibregl
+  function loadMapLibre() {
+    const css = document.createElement('link');
+    css.rel = 'stylesheet';
+    css.href = 'vendor/maplibre/maplibre-gl.css';
+    document.head.appendChild(css);
+    return import('./vendor/maplibre/maplibre-gl.mjs').then(lib => {
+      window.maplibregl = lib;
+      return new Promise((resolve, reject) => {
+        const plugin = document.createElement('script');
+        plugin.src = 'vendor/maplibre/leaflet-maplibre-gl.js';
+        plugin.onload = resolve;
+        plugin.onerror = reject;
+        document.head.appendChild(plugin);
+      });
+    });
+  }
+
+  // Repaint the hosted style in the site palette. Tuned for, and only checked on, 'dark'.
+  // It does not touch shaded relief or 3D buildings, which liberty has, so look before switching.
+  function brandMapStyle(style) {
+    const land = '#1A1916', green = '#201F18', sea = '#0A0C0E', ink = '#0A0A08';
+    // No icons on this map, so skip the icon sheet (about 120 KB) and the layers that only draw icons
+    delete style.sprite;
+    style.layers = style.layers.filter(l => l.type !== 'symbol' || (l.layout && l.layout['text-field']));
+    style.layers.forEach(layer => {
+      const data = layer['source-layer'];
+      const paint = layer.paint = layer.paint || {};
+      if (layer.type === 'background') paint['background-color'] = land;
+      if (layer.type === 'fill') {
+        delete paint['fill-pattern'];
+        paint['fill-color'] = data === 'water' ? sea : /landcover|landuse|park/.test(data) ? green : land;
+      }
+      if (layer.type === 'line') {
+        if (data === 'waterway') paint['line-color'] = sea;
+        // Borders on land only: out at sea they read as stray roads
+        if (data === 'boundary') paint['line-color'] = ['match', ['get', 'maritime'], 1, 'rgba(0,0,0,0)', '#4A453A'];
+        if (data === 'transportation') {
+          paint['line-color'] = /casing/.test(layer.id) ? ink
+            : /motorway/.test(layer.id) ? '#6B5F47'
+            : /major|trunk|primary|secondary/.test(layer.id) ? '#4A4437' : '#332F27';
+        }
+      }
+      if (layer.type === 'symbol') {
+        delete layer.layout['icon-image'];
+        paint['text-color'] = /city|town/.test(layer.id) ? '#F4F0E8' : data === 'place' ? '#CFC8BA' : '#A8A193';
+        paint['text-halo-color'] = ink;
+        paint['text-halo-width'] = 1.4;
+      }
+    });
+    return style;
   }
 
   /* ---------- Quote form ---------- */
