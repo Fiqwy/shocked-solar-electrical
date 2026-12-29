@@ -970,7 +970,11 @@
   const MAP_CREDIT = '<a href="https://openfreemap.org">OpenFreeMap</a> <a href="https://www.openmaptiles.org/">&copy; OpenMapTiles</a> Data from <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
   const BACKUP_TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
   const BACKUP_CREDIT = '<a href="https://www.openstreetmap.org/copyright">&copy; OpenStreetMap contributors</a>';
-  const MAP_TIMEOUT = 6000;
+  // A slow connection is not a broken map, so these limits look for a stall, not a slow download
+  const LIBRARY_LIMIT = 30000; // MapLibre's own files
+  const QUIET_LIMIT = 15000;   // then, longest wait with no new map data
+  const DRAWN_LIMIT = 3000;    // the same wait once part of the map has drawn
+  const MAP_LIMIT = 45000;     // then, longest wait in total
 
   function initLeafletMap() {
     const el = $('#leaflet-map');
@@ -1105,12 +1109,14 @@
     const L = window.L;
     let vector = null;
     let settled = false;
+    let started = false;
     let styleReady = false;
+    let drawn = false;
     let lastError = '';
-    const timer = setTimeout(() => {
-      if (hasDrawn()) showVector();
-      else useBackup(`nothing drawn after ${MAP_TIMEOUT / 1000}s${lastError && `, last error: ${lastError}`}`);
-    }, MAP_TIMEOUT);
+    let quietTimer;
+    let limitTimer;
+    document.addEventListener('visibilitychange', restartLimits);
+    restartLimits();
 
     if (!document.createElement('canvas').getContext('webgl2')) return useBackup('no WebGL 2');
 
@@ -1123,6 +1129,10 @@
       });
       vector.addTo(map);
       const gl = vector.getMaplibreMap();
+      started = true;
+      restartLimits();
+      // 'data' fires as the style, the source and each tile arrive
+      gl.on('data', waitForData);
       gl.on('style.load', () => { styleReady = true; });
       gl.on('error', (e) => {
         const reason = (e.error && e.error.message) || 'unknown error';
@@ -1131,28 +1141,53 @@
         if (!lastError) console.warn(`Map: some map data failed to load (${reason})`);
         lastError = reason;
       });
-      gl.on('load', () => {
-        // 'load' also fires when every tile failed, so check something was drawn
-        if (hasDrawn()) showVector();
-        else useBackup(`no map data${lastError && `, last error: ${lastError}`}`);
-      });
+      gl.on('load', () => finish('no map data'));
     }).catch(err => useBackup(`MapLibre failed to start: ${(err && err.message) || 'file did not load'}`));
 
-    function hasDrawn() {
-      return styleReady && vector.getMaplibreMap().queryRenderedFeatures().length > 0;
+    // Browsers pause drawing in a hidden tab, so no limit runs there. They start afresh on return.
+    function restartLimits() {
+      clearTimeout(quietTimer);
+      clearTimeout(limitTimer);
+      if (settled || document.hidden) return;
+      if (!started) {
+        limitTimer = setTimeout(() => useBackup(`MapLibre still not loaded after ${LIBRARY_LIMIT / 1000}s`), LIBRARY_LIMIT);
+        return;
+      }
+      limitTimer = setTimeout(() => finish(`nothing drawn after ${MAP_LIMIT / 1000}s`), MAP_LIMIT);
+      waitForData();
     }
 
-    function showVector() {
+    function waitForData() {
+      if (settled || document.hidden) return;
+      clearTimeout(quietTimer);
+      quietTimer = setTimeout(() => finish(`no new map data for ${QUIET_LIMIT / 1000}s`), hasDrawn() ? DRAWN_LIMIT : QUIET_LIMIT);
+    }
+
+    // Once true it stays true: panning to an empty spot must not lose a working map
+    function hasDrawn() {
+      if (!drawn && styleReady) drawn = vector.getMaplibreMap().queryRenderedFeatures().length > 0;
+      return drawn;
+    }
+
+    // 'load' also fires when every tile failed, and one hung tile holds it back forever,
+    // so what decides it is whether anything was drawn
+    function finish(problem) {
       if (settled) return;
-      settled = true;
-      clearTimeout(timer);
+      if (!hasDrawn()) return useBackup(problem + (lastError && `, last error: ${lastError}`));
+      settle();
       vector.getContainer().classList.add('is-ready');
+    }
+
+    function settle() {
+      settled = true;
+      clearTimeout(quietTimer);
+      clearTimeout(limitTimer);
+      document.removeEventListener('visibilitychange', restartLimits);
     }
 
     function useBackup(reason) {
       if (settled) return;
-      settled = true;
-      clearTimeout(timer);
+      settle();
       console.warn(`Map: using the OpenStreetMap backup (${reason})`);
       if (vector) {
         // If MapLibre threw while starting there is no GL map, and the plug-in's own clean-up needs one
@@ -1169,7 +1204,15 @@
     css.rel = 'stylesheet';
     css.href = 'vendor/maplibre/maplibre-gl.css';
     document.head.appendChild(css);
-    return import('./vendor/maplibre/maplibre-gl.mjs').then(lib => {
+    // MapLibre asks for its worker file only once a map exists. Fetch it alongside, so it's
+    // cached by then and its download isn't mistaken for a stalled map.
+    const workerUrl = 'vendor/maplibre/maplibre-gl-worker.mjs?v=6.23.1';
+    const worker = fetch(workerUrl).then(res => {
+      if (!res.ok) throw new Error(`worker file ${res.status}`);
+      return res.arrayBuffer();
+    });
+    return Promise.all([import('./vendor/maplibre/maplibre-gl.mjs'), worker]).then(([lib]) => {
+      lib.setWorkerUrl(workerUrl); // the same address, or it downloads twice
       window.maplibregl = lib;
       return new Promise((resolve, reject) => {
         const plugin = document.createElement('script');
